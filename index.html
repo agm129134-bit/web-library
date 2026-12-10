@@ -110,11 +110,11 @@
     <!-- 【自訂樣式】css/style.css 是我們自己寫的樣式(深色模式、卡片、靈動島、播放器等)；?v= 是版本號，改檔後可強制瀏覽器重抓，避免吃到舊快取 -->
     <!-- Custom Styles -->
 
-    <link rel="stylesheet" href="css/style.css?v=20261210_p6contrast" />
+    <link rel="stylesheet" href="css/style.css?v=20261211_p6b4" />
     <!-- 階段 4：Web Push 通知權限介面樣式 -->
     <link rel="stylesheet" href="css/push.css?v=20261210_p4" />
-    <link rel="stylesheet" href="css/reading-desk.css?v=20261210_p3b" />
-    <link rel="stylesheet" href="css/three-3d.css?v=20261210_tower" />
+    <link rel="stylesheet" href="css/reading-desk.css?v=20261211_pick2" />
+    <link rel="stylesheet" href="css/three-3d.css?v=20261211_kinds" />
     <link rel="stylesheet" href="css/phase3d.css?v=20261210_p3dfix" />
 
     <!-- 【第三方 JS，本地 js/vendor/】JSZip：用來解開 .epub 電子書(其實是壓縮檔)，給小說閱讀器的本機電子書功能使用 -->
@@ -5462,17 +5462,17 @@
          custom-rules.js：自訂播放/搜尋來源規則。三支檔案要在函式庫之後載入。 -->
     <!-- App Logic JS -->
 
-    <script src="js/app.js?v=20261210_p6"></script>
+    <script src="js/app.js?v=20261211_p6b"></script>
     <script src="js/appearance.js?v=20261210_p3c"></script>
     <!-- 階段 1：Ctrl+K 全站搜尋 -->
     <script src="js/command-palette.js?v=20261210_p2"></script>
     <!-- 階段 1：繼續閱讀卡片 -->
-    <script src="js/continue-reading.js?v=20261210_p1"></script>
-    <script src="js/reading-desk.js?v=20261210_p6"></script>
+    <script src="js/continue-reading.js?v=20261211_pick"></script>
+    <script src="js/reading-desk.js?v=20261211_pick2"></script>
     <script src="js/ai-summary.js?v=20261210_p3b"></script>
     <script src="js/three-stage.js?v=20261210_p3c"></script>
     <script src="js/three-book.js?v=20261210_p3c"></script>
-    <script src="js/three-tower.js?v=20261210_p3c"></script>
+    <script src="js/three-tower.js?v=20261211_kinds"></script>
     <script src="js/three-anime-box.js?v=20261210_p3cfix"></script>
     <script src="js/shelves.js?v=20261210_p3d"></script>
     <!-- 階段 2：通知鈴鐺、新書到館時間軸與訂閱資料夾管理 -->
@@ -5484,13 +5484,13 @@
     <!-- 階段 1：自習室（番茄鐘＋白噪音，縮小後計時膠囊在動態島旁） -->
     <script src="js/study-room.js?v=20261210_p1b"></script>
     <!-- 階段 1：新手導覽（driver.js 只在要跑導覽時才動態載入） -->
-    <script src="js/tour.js?v=20261210_p6"></script>
+    <script src="js/tour.js?v=20261211_handson2"></script>
     <!-- 階段 1：匯入書籤（瀏覽器書籤 HTML／本站 JSON，先預覽再匯入；取代 app.js 舊的 JSON 匯入） -->
     <script src="js/bookmark-import.js?v=20261210_p1"></script>
     <!-- 階段 1：站內開啟網頁面板（iframe 內嵌／閱讀模式） -->
     <script src="js/site-viewer.js?v=20261210_p6"></script>
     <script src="js/acg.js?v=20261210_p1"></script>
-    <script src="js/custom-rules.js?v=20261210_p6"></script>
+    <script src="js/custom-rules.js?v=20261211_api"></script>
     <!-- 【垃圾桶】漫畫/小說 3D 書架拖曳書本到這裡可刪除(平常隱藏，拖曳時由 JS 顯示) -->
     <!-- 全螢幕固定懸浮垃圾桶 (條漫與沉浸小說立體書房 拖曳刪除) -->
     <div class="global-bookshelf-trash" id="globalBookshelfTrashBin" title="拖曳書本至此丟入垃圾桶刪除" style="display: none;">

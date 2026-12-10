@@ -125,7 +125,7 @@
     {
       el: () => (isShelfPalette() ? document.getElementById("readingDesk") : document.getElementById("bookmarkContainer")),
       title: "3D 抽書開書、閱覽檯摘要與站內閱讀模式",
-      text: "在書架檢視點任一本書脊（或按 Enter），書本會以 3D 動畫從層板抽出並翻開雙頁，顯示封面、備註、操作按鈕與「自動擷取非 AI 摘要」＋「AI 摘要」按鈕（無 WebGL 或減少動態時自動改 2D）；桌機右側閱覽檯也會同步顯示摘要或最近閱覽。點「站內開啟」會在頁內以安全 iframe 或純文字「閱讀模式」直接看文章。",
+      text: "在書架檢視點任一本書脊（或按 Enter），書本會以 3D 動畫從層板抽出並翻開雙頁，顯示封面、備註、操作按鈕與「自動擷取非 AI 摘要」＋「AI 摘要」按鈕（無 WebGL 或減少動態時自動改 2D）；桌機右側閱覽檯會同步顯示這本書的摘要；沒選書時改成「隨機推薦一本」，優先挑很久沒開或從沒打開過的書，按「換一本」可以重抽、按「抽出這本」直接翻開（最近看過的書在主頁上方的「繼續閱讀」）。點「站內開啟」會在頁內以安全 iframe 或純文字「閱讀模式」直接看文章。",
     },
     {
       el: () => document.getElementById("openAddModalBtn"),
@@ -153,8 +153,9 @@
     },
     {
       el: () => document.querySelector('[data-custom-rules-open]'),
+      handsOn: "kazumi",
       title: "重要：從 KazumiRules 倉庫匯入與更新動畫規則",
-      text: "為了避免內建規則過期，系統已不再預設寫死 AGE、Girigirilove、7sefun 三個動畫規則，改由你自己一鍵管理！操作步驟：(1) 點這顆「自訂來源規則」按鈕 → (2) 切到「動畫」分頁並按綠色的「從 KazumiRules 匯入」 → (3) 在清單中搜尋並勾選 AGE、Girigirilove、7sefun 等可用規則，按「匯入勾選的規則」即可加回；(4) 日後隨時可點「檢查更新」，有新版會標示「有新版本」，可單條更新或按「一鍵更新全部可更新規則」！",
+      text: "系統不再內建 AGE、Girigirilove、7sefun 三個動畫來源，改由你從 KazumiRules 倉庫自己加，之後倉庫有新版還能一鍵更新。按「動手加規則」，我會幫你打開這個視窗，一步一步帶你把這三個來源加進來；不想現在做可以按「跳過這段」，之後點這顆「自訂來源規則」按鈕隨時能加。",
     },
     {
       el: () => document.querySelector('[data-bs-target="#bangumiSyncModal"]'),
@@ -170,13 +171,130 @@
 
   function buildSteps(rawSteps) {
     const out = [];
-    rawSteps.forEach((s) => {
+    rawSteps.forEach((s, idx) => {
       if (!s.el) { out.push({ popover: { title: s.title, description: s.text } }); return; }
       const el = s.el();
       if (!visible(el)) return;
-      out.push({ element: el, popover: { title: s.title, description: s.text } });
+      const step = { element: el, popover: { title: s.title, description: s.text } };
+      // 階段 6 第 22 項：KazumiRules 這一步改成「動手做」
+      if (s.handsOn === "kazumi" && window.CustomRules && typeof window.CustomRules.openManager === "function") {
+        const rest = rawSteps.slice(idx + 1);
+        step.popover.nextBtnText = "動手加規則";
+        step.popover.onNextClick = () => startKazumiHandsOn(rest);
+        step.popover.onPopoverRender = (popover) => {
+          const skip = document.createElement("button");
+          skip.type = "button";
+          skip.className = "wl-tour-skip-btn";
+          skip.textContent = "跳過這段";
+          skip.addEventListener("click", () => { if (running) running.moveNext(); });
+          if (popover.footerButtons) popover.footerButtons.prepend(skip);
+        };
+      }
+      out.push(step);
     });
     return out;
+  }
+
+  // ---------------- 階段 6 第 22 項：動手從 KazumiRules 倉庫加入 AGE／Girigirilove／7sefun ----------------
+  const HANDS_ON_RULES = ["AGE", "giriGiriLove", "7sefun"];
+
+  function waitFor(fn, timeoutMs = 12000, gapMs = 200) {
+    return new Promise((resolve) => {
+      const t0 = Date.now();
+      const tick = () => {
+        let v = null;
+        try { v = fn(); } catch (e) {}
+        if (v) return resolve(v);
+        if (Date.now() - t0 > timeoutMs) return resolve(null);
+        setTimeout(tick, gapMs);
+      };
+      tick();
+    });
+  }
+
+  function scrollParentOf(el) {
+    let p = el && el.parentElement;
+    while (p && p !== document.body) {
+      const oy = getComputedStyle(p).overflowY;
+      if ((oy === "auto" || oy === "scroll") && p.scrollHeight > p.clientHeight) return p;
+      p = p.parentElement;
+    }
+    return el ? el.parentElement : null;
+  }
+
+  async function startKazumiHandsOn(restSteps) {
+    let driverFn;
+    try { driverFn = await loadDriver(); } catch (e) { return; }
+    // 先收起主導覽，打開「自訂來源規則」→ 動畫 → 從 KazumiRules 匯入
+    if (running) running.destroy();
+    window.CustomRules.openManager("anime");
+    const modal = await waitFor(() => document.querySelector(".modal.show"));
+    const catalogBtn = modal && [...modal.querySelectorAll("button")].find((b) => b.textContent.includes("從 KazumiRules 匯入"));
+    if (catalogBtn) catalogBtn.click();
+    const firstBox = await waitFor(() => modal && modal.querySelector(`input[type="checkbox"][value="${HANDS_ON_RULES[0]}"]`));
+    if (!firstBox) {
+      if (typeof showToast === "function") showToast("讀不到 KazumiRules 倉庫清單，請稍後再試", "bi-exclamation-triangle text-warning");
+      return;
+    }
+    const listEl = scrollParentOf(firstBox) || firstBox.parentElement;
+    firstBox.scrollIntoView({ block: "center" });
+    const importBtn = [...modal.querySelectorAll("button")].find((b) => /匯入勾選/.test(b.textContent));
+    const doneRe = /完成：新增/;
+    let finished = false;
+    let poll = 0;
+
+    running = driverFn({
+      steps: [
+        {
+          element: listEl,
+          popover: {
+            title: "步驟 1／3：勾選要加的來源",
+            description: "在這個清單裡把 AGE、giriGiriLove（就是 Girigirilove）、7sefun 三個打勾。清單可以捲動，也能用上方的搜尋框找。勾好了按「下一步」。",
+          },
+        },
+        {
+          element: importBtn || listEl,
+          popover: {
+            title: "步驟 2／3：匯入",
+            description: "按這顆「匯入勾選的規則」。匯入完成後會自動跳到下一步。",
+          },
+          onHighlighted: () => {
+            clearInterval(poll);
+            poll = setInterval(() => {
+              if (doneRe.test(modal.innerText) && running) {
+                clearInterval(poll);
+                running.moveNext();
+              }
+            }, 400);
+          },
+        },
+        {
+          popover: {
+            title: "步驟 3／3：完成！",
+            description: "來源加好了：在每週放送表點作品，就會用這些來源搜尋播放。之後倉庫有新版本，回到這裡按「檢查更新」就能一鍵更新。按「完成」繼續 ACG 導覽。",
+          },
+          onHighlighted: () => { finished = true; },
+        },
+      ],
+      animate: true,
+      showProgress: false,
+      nextBtnText: "下一步",
+      prevBtnText: "上一步",
+      doneBtnText: "完成",
+      allowClose: true,
+      popoverClass: "wl-tour",
+      stagePadding: 6,
+      stageRadius: 10,
+      onDestroyed: () => {
+        clearInterval(poll);
+        running = null;
+        const inst = window.bootstrap && window.bootstrap.Modal.getInstance(modal);
+        if (inst) inst.hide();
+        // 走完才接著主導覽；中途按 × 關掉就停在這裡
+        if (finished && restSteps.length) setTimeout(() => runSteps(restSteps, false), 450);
+      },
+    });
+    running.drive();
   }
 
   let running = null;
