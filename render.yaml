@@ -1,0 +1,25 @@
+# Render Blueprint（階段 5）：免費方案 Node 原生環境
+# 機密值（VAPID 金鑰）標成 sync: false，要在 Render 後台自己填；AI_KEY_SECRET 由 Render 自動產生。
+services:
+  - type: web
+    name: web-library
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: AI_KEY_SECRET
+        generateValue: true
+      - key: AI_PROVIDERS
+        value: gemini,openai,claude,opencode-go
+      - key: ENABLE_SCHEDULER
+        value: "true"
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false

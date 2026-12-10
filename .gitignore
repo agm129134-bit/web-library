@@ -1,0 +1,16 @@
+# 執行時產生的使用者資料 (帳號、書籤、書架、音樂收藏)，只留在本機 / Docker volume
+data/*.db
+data/vapid.json
+data/accounts.json
+data/bookmarks_*.json
+data/bookshelf_*.json
+data/test_docker.txt
+
+# 本機開發設定
+.claude/
+
+# 機密設定（範本見 .env.example）
+.env
+.env.*
+!.env.example
+data/uploads/
