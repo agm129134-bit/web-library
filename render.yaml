@@ -25,3 +25,6 @@ services:
         sync: false
       - key: PUBLIC_BASE_URL
         sync: false
+      # 站長帳號：公開展示站建議留空（免費方案重啟會清空帳號，別人可能搶先註冊同名帳號）
+      - key: OWNER_USER
+        sync: false
