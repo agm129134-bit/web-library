@@ -398,6 +398,7 @@ const state = {
   sortMode: "newest",
   viewMode: sessionStorage.getItem("web_library_view_mode") || "shelf", // 'shelf' | 'grid' | 'list' (持久化視圖偏好；classic 色系沒有書架，shelf 會當成 grid)
   shelfOpenId: null, // 書架檢視：目前放在閱覽檯上的書籤 id
+  deskKeepId: null, // 第 26 項：桌機關掉 3D 書頁後，閱覽檯繼續放著剛看的那本（按閱覽檯的 × 才回到隨機推薦）
   currentUser: sessionStorage.getItem("web_library_user") || "guest",
   isBatchMode: false,
   selectedBookmarkIds: new Set(),
@@ -1811,6 +1812,7 @@ function renderShelf(container, items, skipAnimation) {
   });
 
   if (state.shelfOpenId && !items.some((it) => it.id === state.shelfOpenId)) state.shelfOpenId = null;
+  if (state.deskKeepId && !items.some((it) => it.id === state.deskKeepId)) state.deskKeepId = null;
 
   // 重畫會換掉所有書本：記下焦點所在的書／閱覽檯按鈕，畫完再放回去
   const active = document.activeElement;
@@ -1842,7 +1844,8 @@ function renderShelf(container, items, skipAnimation) {
     if (again) again.focus({ preventScroll: true });
   }
 
-  renderReadingDesk(state.shelfOpenId ? items.find((it) => it.id === state.shelfOpenId) : null, { keepFocus: true });
+  const deskId = state.shelfOpenId || state.deskKeepId;
+  renderReadingDesk(deskId ? items.find((it) => it.id === deskId) || null : null, { keepFocus: true });
 
   const prevIds = container._renderedIds;
   const viewChanged = container._renderedView !== "shelf";
@@ -2010,14 +2013,18 @@ window.closeReadingDesk = function (opts) {
   const desk = document.getElementById("readingDesk");
   const openId = state.shelfOpenId;
   state.shelfOpenId = null;
+  // 第 26 項：桌機上是關掉 3D 書頁（不是按閱覽檯的 ×）時，閱覽檯繼續放著這本，使用者才看得到它的摘要；
+  // 手機的閱覽檯是底部抽屜，關書就一起收起來。按閱覽檯的 × 才回到「隨機推薦一本」。
+  const keepItem = fromThreeBook && openId && !shelfIsSheet() ? state.bookmarks.find((b) => b.id === openId) : null;
+  state.deskKeepId = keepItem ? openId : null;
   if (desk) desk.classList.remove("is-open");
   document.querySelectorAll("#bookmarkContainer .shelf-book.is-open").forEach((b) => {
     b.classList.remove("is-open");
     b.setAttribute("aria-expanded", "false");
   });
-  renderReadingDesk(null);
+  renderReadingDesk(keepItem || null);
   const status = document.getElementById("readingDeskStatus");
-  if (status) status.textContent = "已收起閱覽檯";
+  if (status) status.textContent = keepItem ? `已闔上書，閱覽檯保留：${keepItem.title || "（未命名）"}` : "已收起閱覽檯";
   if (openId && !fromThreeBook) {
     const book = document.querySelector(`#bookmarkContainer .shelf-book[data-id="${CSS.escape(openId)}"]`);
     if (book) book.focus({ preventScroll: true });
@@ -2086,7 +2093,7 @@ function renderReadingDesk(item, { keepFocus = false } = {}) {
   body.innerHTML = `
     <div class="desk-head">
       <span class="desk-kicker">閱覽檯 · 索書號 ${escapeHtml(shelfCallNumber(item))}</span>
-      <button type="button" class="btn-close desk-close" aria-label="收起閱覽檯" onclick="closeReadingDesk()"></button>
+      <button type="button" class="btn-close desk-close" aria-label="收起閱覽檯，改回隨機推薦" title="收起，改回隨機推薦" onclick="closeReadingDesk()"></button>
     </div>
     <button type="button" class="desk-cover" onclick="openImagePreview(${jsArg(coverSrc)}, ${jsArg(item.title)})" aria-label="放大預覽封面">
       <img src="${escapeHtml(coverSrc)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.src='${fallbackCover}'">
@@ -2248,8 +2255,9 @@ function renderBookmarks(skipAnimation = false) {
     container._renderedView = getEffectiveViewMode();
     const shelfLayout = document.getElementById("shelfLayout");
     if (shelfLayout) shelfLayout.classList.add("is-empty");
-    if (state.shelfOpenId) renderReadingDesk(null);
+    if (state.shelfOpenId || state.deskKeepId) renderReadingDesk(null);
     state.shelfOpenId = null;
+    state.deskKeepId = null;
     revealBookmarkCols([]); // 清掉舊卡片的捲動觸發器
     return;
   }
@@ -15449,6 +15457,63 @@ window.executeDockerAction = async function (action) {
     window.openDockerLogsModal();
   }
 };
+
+// 階段 5：Docker 選單「設定站長帳號」——讀／寫 .env 的 DOCKER_OWNER_USER（8095 的站長），容器已建立時後端會接著 up -d 套用
+async function loadDockerOwner() {
+  const sub = document.getElementById("dockerOwnerSub");
+  try {
+    const res = await fetch("/api/docker/owner");
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (sub) sub.textContent = data.owner ? `目前：${data.owner}` : "目前：未設定";
+    return data.owner || "";
+  } catch (_) {
+    return null;
+  }
+}
+
+window.setDockerOwner = async function () {
+  const current = await loadDockerOwner();
+  if (current === null) {
+    showToast("只有在本機直接開 http://localhost:8090（或站長登入）時才能設定", "bi-shield-lock text-warning");
+    return;
+  }
+  const input = prompt(
+    `設定 Docker（8095）的站長帳號\n設好後到 8095 註冊或登入同名帳號，就能用預設包後台、本地 AI。\n留空＝清除站長。容器已建立的話會自動重建套用（約數秒）。\n\n目前：${current || "未設定"}`,
+    current,
+  );
+  if (input === null) return;
+  const owner = input.trim();
+  if (owner === current) return;
+  showToast("正在儲存並重建容器…", "bi-hourglass-split text-info");
+  try {
+    const res = await fetch("/api/docker/owner", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ owner }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      showToast(`設定失敗：${data.message || data.error || `HTTP ${res.status}`}`, "bi-exclamation-triangle-fill text-warning");
+      if (data.output) {
+        lastDockerOutput = { cmd: data.command || "docker compose -p web-library up -d", output: data.output, status: "警告/錯誤 (Error)" };
+        window.openDockerLogsModal();
+      }
+      return;
+    }
+    const who = data.owner ? `站長帳號已設為 ${data.owner}` : "已清除站長帳號";
+    showToast(data.applied ? `${who}，8095 已重建套用` : `${who}（${data.output}）`, "bi-check-circle-fill text-success");
+    loadDockerOwner();
+    window.checkDockerStatus();
+  } catch (e) {
+    showToast(`設定失敗：${e.message}`, "bi-exclamation-triangle-fill text-warning");
+  }
+};
+
+// 打開 Docker 選單時順便更新「目前站長」小字
+document.addEventListener("show.bs.dropdown", (e) => {
+  if (e.target && e.target.id === "dockerMenuBtn") loadDockerOwner();
+});
 
 // 移除容器是危險操作，先用 confirm 讓使用者確認（資料放在 ./data 目錄，不會被刪）
 window.confirmDockerDown = function () {
