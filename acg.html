@@ -43,6 +43,15 @@
         if (!user) {
           window.location.replace("login.html");
         }
+        // Chrome 在網址列打字時可能先在背景「預先載入」(prerender) 這頁，那時用的是暫時的分頁資料；
+        // 真正打開時會換回這個分頁原本的那份（新分頁是空的），登入者就不見了 → 鈴鐺說要登入、推播被取消。
+        // 換回的當下把剛剛還原的登入者補回去。
+        if (user && document.prerendering) {
+          const keep = user;
+          document.addEventListener("prerenderingchange", function () {
+            try { if (!sessionStorage.getItem("currentUser")) sessionStorage.setItem("currentUser", keep); } catch (e) {}
+          }, { once: true });
+        }
       })();
     </script>
     <!-- 【外觀初始化】渲染前就設好色系(data-palette)與深淺色(data-bs-theme)，避免先閃一下預設樣式。
@@ -2348,7 +2357,7 @@
     <!-- 階段 2＋6：通知鈴鐺、站務公告、新書到館時間軸與訂閱資料夾管理 -->
     <script src="js/notifications.js?v=20261212_ndel"></script>
     <!-- 階段 4＋6：Web Push（通知權限、站務公告推播開關、裝置管理；Service Worker 是根目錄的 sw.js） -->
-    <script src="js/push.js?v=20261211_p6_32_35"></script>
+    <script src="js/push.js?v=20261212_keep"></script>
     <!-- 音樂動態島避開導覽列按鈕（實際量測重疊才移到導覽列下方） -->
     <script src="js/island-dodge.js?v=20261212_notice"></script>
     <!-- 階段 1：自習室（番茄鐘＋白噪音，縮小後計時膠囊在動態島旁） -->
