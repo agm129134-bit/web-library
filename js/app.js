@@ -1583,7 +1583,7 @@ function revealBookmarkCols(cols) {
 
 // 卡片底部與閱覽檯共用的操作按鈕（前往、播放、漫畫、小說、Bangumi 狀態、置頂、編輯、刪除）。
 // 卡片版與書架閱覽檯輸出同一段 HTML，功能完全一致。
-function buildBookmarkActionsHtml(item) {
+function buildBookmarkActionsHtml(item, { inBook = false } = {}) {
   return `<div class="d-flex align-items-center gap-1 flex-wrap">
                             <button class="btn btn-dark btn-sm action-jump-btn d-flex align-items-center gap-1" onclick="jumpToBookmark(${jsArg(item.id)})">
                                 <i class="bi bi-box-arrow-up-right"></i> 前往
@@ -1663,6 +1663,9 @@ function buildBookmarkActionsHtml(item) {
                             }
                         </div>
                         <div class="btn-group btn-group-sm">
+                            ${inBook ? "" : `<button class="btn btn-outline-secondary" onclick="openBookmarkBook(${jsArg(item.id)}, this)" title="打開書頁：看摘要、用 AI 摘要／解說" aria-label="打開書頁看摘要">
+                                <i class="bi bi-book"></i>
+                            </button>`}
                             <button class="btn btn-outline-secondary" onclick="toggleReadLaterBookmark(${jsArg(item.id)})" title="${item.readLater ? "讀完了（移出稍後閱讀）" : "稍後閱讀"}" aria-label="${item.readLater ? "讀完了（移出稍後閱讀）" : "稍後閱讀"}" aria-pressed="${item.readLater ? "true" : "false"}">
                                 <i class="bi bi-clock${item.readLater ? "-fill text-info" : "-history"}"></i>
                             </button>
@@ -1981,9 +1984,20 @@ function buildShelfBookHelpers(item) {
     isNote: cat === "note",
     createdText: shelfFormatDate(item.createdAt),
     visitedText: shelfFormatDate(item.lastVisited),
-    actionsHtml: buildBookmarkActionsHtml(item)
+    actionsHtml: buildBookmarkActionsHtml(item, { inBook: true })
   };
 }
+
+// 卡片／清單檢視（含「極簡」色系）沒有書架：按卡片上的書本按鈕，打開跟書架同一套的 3D／2D 書頁（摘要、AI 摘要都在裡面）
+window.openBookmarkBook = function (id, el) {
+  const item = state.bookmarks.find((b) => b.id === id);
+  if (!item) return;
+  if (getEffectiveViewMode() === "shelf") return openShelfBook(id);
+  if (!(window.ThreeBook && typeof window.ThreeBook.open === "function")) return;
+  state.gridBookId = id;
+  const origin = (el && el.closest(".bookmark-card, .card, .list-group-item")) || el || null;
+  window.ThreeBook.open(item, origin, buildShelfBookHelpers(item));
+};
 
 // 抽出一本書：書脊標成「已抽出」、同步右側閱覽檯，並透過 3C ThreeBook 播抽書開書（或 2D 備援）
 function openShelfBook(id) {
@@ -2135,7 +2149,7 @@ function renderReadingDesk(item, { keepFocus = false } = {}) {
     ${tagsHtml ? `<div class="desk-tags card-tags">${tagsHtml}</div>` : ""}
     <section class="desk-summary" id="deskSummary" data-bookmark-id="${escapeHtml(item.id)}" aria-label="內容摘要"></section>
     <div class="desk-actions card-actions-footer">
-      ${buildBookmarkActionsHtml(item)}
+      ${buildBookmarkActionsHtml(item, { inBook: true })}
     </div>`;
 
   // 階段 3B：摘要區塊（agy 的 js/reading-desk.js 畫非 AI 摘要並留出 AI 插槽；沒載入時自己放插槽，AI 按鈕照常可用）
@@ -2424,6 +2438,12 @@ function renderBookmarks(skipAnimation = false) {
   const viewChanged = container._renderedView !== getEffectiveViewMode();
   container._renderedIds = new Set(items.map((it) => it.id));
   container._renderedView = getEffectiveViewMode();
+
+  // 卡片檢視開著的書頁（openBookmarkBook）：資料變了（置頂、AI 摘要完成…）就同步更新書頁
+  if (state.gridBookId && window.ThreeBook && window.ThreeBook.isOpen()) {
+    const openItem = state.bookmarks.find((b) => b.id === state.gridBookId);
+    if (openItem) window.ThreeBook.refresh(openItem, buildShelfBookHelpers(openItem));
+  }
 
   // 雙向捲動進場（js/scroll-reveal.js）：每次重繪都是全新的卡片，舊觸發器整批清掉再替新卡片建立；
   // 畫面內的卡片直接顯示不重播，畫面外的等捲到再進場
@@ -5018,9 +5038,39 @@ async function loadEpisodesForSource(sourceId, rIdx, item, epContainer, btn) {
   }
 }
 
-// 把集數陣列畫成一排按鈕放進 container；點按鈕就呼叫 playRuleEpisode 播放該集。
-// 做兩件事：1) 依集數名稱去重（多條播放線路會出現重複集數）
-//           2) 超過 48 集時預設只顯示前 48 個，並出現「展開/收起」按鈕（狀態存在 container 的 data-expanded 屬性）。
+// 「[線路2] 第05集」→ 線路「線路2」、顯示名稱「第05集」；沒有線路前綴的整份算同一條
+function splitEpisodeLine(ep) {
+  const raw = String(ep.title || ep.name || "").trim();
+  const m = /^\[([^\]]+)\]\s*(.*)$/.exec(raw);
+  return { line: m ? m[1] : String(ep.line || ""), name: m ? m[2] || raw : raw };
+}
+
+// 依線路分組：回傳 [{ line, episodes:[...] }]，每集的 title 已去掉線路前綴（line 欄位保留）
+function groupEpisodesByLine(episodes) {
+  const groups = new Map();
+  (episodes || []).forEach((ep) => {
+    const { line, name } = splitEpisodeLine(ep);
+    const key = line || "1";
+    if (!groups.has(key)) groups.set(key, { line: key, episodes: [], seen: new Set() });
+    const g = groups.get(key);
+    const dedupKey = name || ep.playUrl || "";
+    if (g.seen.has(dedupKey)) return; // 同一線路內依集數名稱去重
+    g.seen.add(dedupKey);
+    g.episodes.push({ ...ep, title: name || ep.title, line: key });
+  });
+  return [...groups.values()].map(({ line, episodes: eps }) => ({ line, episodes: eps }));
+}
+
+// 從集數名稱抓出集數（第05集 → 5、18.5 → 18.5），抓不到回傳 null
+function episodeNumberOf(ep) {
+  const name = splitEpisodeLine(ep || {}).name;
+  const m = name.match(/第\s*(\d+(?:\.\d+)?)\s*[話话集]/) || name.match(/(\d+(?:\.\d+)?)/);
+  return m ? parseFloat(m[1]) : null;
+}
+
+// 把集數畫成按鈕放進 container；點按鈕就呼叫 playRuleEpisode 播放該集。
+// 原網站有多條播放線路時，上方先出一排「線路」切換鈕，下面只列目前這條線路的集數（不再一長串全部混在一起）。
+// 超過 48 集時預設只顯示前 48 個，並出現「展開/收起」按鈕（狀態存在 container 的 data-expanded 屬性）。
 function renderEpisodeButtons(sourceId, animeItem, episodes, container) {
   container.innerHTML = "";
 
@@ -5030,19 +5080,32 @@ function renderEpisodeButtons(sourceId, animeItem, episodes, container) {
     return;
   }
 
-  // 前端防護：依集數名稱去重，避免多線路重複顯示
-  const seenTitles = new Set();
-  const uniqueEpisodes = [];
+  const groups = groupEpisodesByLine(episodes);
+  let current = groups.find((g) => g.line === container.getAttribute("data-line")) || groups[0];
 
-  episodes.forEach((ep) => {
-    const key = (ep.title || ep.name || ep.playUrl || "").trim();
+  if (groups.length > 1) {
+    const bar = document.createElement("div");
+    bar.className = "d-flex flex-wrap align-items-center gap-1 w-100 mb-1";
+    bar.innerHTML = `<small class="text-white-50 me-1"><i class="bi bi-signpost-split"></i> 線路</small>`;
+    groups.forEach((g) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      const active = g === current;
+      b.className = `btn btn-xs ${active ? "btn-info text-dark fw-semibold" : "btn-outline-secondary text-light"}`;
+      b.setAttribute("aria-pressed", active ? "true" : "false");
+      b.textContent = `${g.line}（${g.episodes.length}）`;
+      b.onclick = (e) => {
+        e.stopPropagation();
+        container.setAttribute("data-line", g.line);
+        container.setAttribute("data-expanded", "false");
+        renderEpisodeButtons(sourceId, animeItem, episodes, container);
+      };
+      bar.appendChild(b);
+    });
+    container.appendChild(bar);
+  }
 
-    if (!seenTitles.has(key)) {
-      seenTitles.add(key);
-
-      uniqueEpisodes.push(ep);
-    }
-  });
+  const uniqueEpisodes = current.episodes;
   const isExpanded = container.getAttribute("data-expanded") === "true";
 
   const displayEps =
@@ -5053,9 +5116,9 @@ function renderEpisodeButtons(sourceId, animeItem, episodes, container) {
   displayEps.forEach((ep, idx) => {
     const epBtn = document.createElement("button");
     epBtn.className = "btn btn-xs btn-outline-light text-truncate";
-    epBtn.style.minWidth = "68px";
+    epBtn.style.minWidth = "56px";
     epBtn.textContent = ep.title || `第${idx + 1}話`;
-    epBtn.title = ep.title;
+    epBtn.title = groups.length > 1 ? `[${current.line}] ${ep.title}` : ep.title;
 
     epBtn.onclick = () =>
       playRuleEpisode(sourceId, animeItem, ep, uniqueEpisodes);
@@ -5064,42 +5127,18 @@ function renderEpisodeButtons(sourceId, animeItem, episodes, container) {
   });
 
   if (uniqueEpisodes.length > 48) {
-    if (!isExpanded) {
-      const moreBtn = document.createElement("button");
-      moreBtn.type = "button";
-
-      moreBtn.className =
-        "btn btn-xs btn-outline-info align-self-center text-truncate";
-      moreBtn.innerHTML = `<i class="bi bi-chevron-double-down"></i> + 尚有 ${uniqueEpisodes.length - 48} 集 (點擊展開)`;
-      moreBtn.title = "點擊展開全部集數清單";
-
-      moreBtn.onclick = (e) => {
-        e.stopPropagation();
-
-        container.setAttribute("data-expanded", "true");
-
-        renderEpisodeButtons(sourceId, animeItem, episodes, container);
-      };
-
-      container.appendChild(moreBtn);
-    } else {
-      const collapseBtn = document.createElement("button");
-      collapseBtn.type = "button";
-
-      collapseBtn.className =
-        "btn btn-xs btn-outline-secondary align-self-center text-truncate";
-      collapseBtn.innerHTML = `<i class="bi bi-chevron-double-up"></i> 收起多餘集數`;
-
-      collapseBtn.onclick = (e) => {
-        e.stopPropagation();
-
-        container.setAttribute("data-expanded", "false");
-
-        renderEpisodeButtons(sourceId, animeItem, episodes, container);
-      };
-
-      container.appendChild(collapseBtn);
-    }
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = `btn btn-xs ${isExpanded ? "btn-outline-secondary" : "btn-outline-info"} align-self-center text-truncate`;
+    toggleBtn.innerHTML = isExpanded
+      ? `<i class="bi bi-chevron-double-up"></i> 收起多餘集數`
+      : `<i class="bi bi-chevron-double-down"></i> + 尚有 ${uniqueEpisodes.length - 48} 集 (點擊展開)`;
+    toggleBtn.onclick = (e) => {
+      e.stopPropagation();
+      container.setAttribute("data-expanded", isExpanded ? "false" : "true");
+      renderEpisodeButtons(sourceId, animeItem, episodes, container);
+    };
+    container.appendChild(toggleBtn);
   }
 }
 
@@ -5268,6 +5307,7 @@ function openTheaterWithUrl(
   window.currentKazumiPlayingUrl = playerUrl;
   window.currentKazumiAnimeTitle = animeTitle;
   window.currentKazumiEpTitle = epTitle;
+  window.currentKazumiEpData = currentEp; // 「切換來源」要用來對到同一集
 
   if (animeCover) kazumiState.cover = animeCover;
 
@@ -5304,15 +5344,18 @@ function openTheaterWithUrl(
       !playerUrl.includes("dp.no3acg.com"));
 
   if (modalTitle) {
+    // 片名放進可截斷的 span（滑過顯示全名），狀態徽章固定在後面不跟著被截掉
+    const fullTitle = epTitle ? `${animeTitle} - ${epTitle}` : animeTitle;
+    modalTitle.title = fullTitle;
     modalTitle.innerHTML =
-      `${escapeHtml(animeTitle)} - ${escapeHtml(epTitle)} ` +
+      `<span class="text-truncate">${escapeHtml(fullTitle)}</span>` +
       (isBlocked
         ? currentEp && currentEp.customSourceId
-          ? `<span class="badge bg-warning-subtle text-warning border border-warning-subtle ms-2" style="font-size: 0.72rem;" title="自訂來源沒有解析出影片網址，請於新分頁觀看"><i class="bi bi-exclamation-triangle-fill"></i> 無法站內播放</span>`
-          : `<span class="badge bg-warning-subtle text-warning border border-warning-subtle ms-2" style="font-size: 0.72rem;" title="此來源設有防內嵌保護，請於新分頁觀看"><i class="bi bi-shield-lock-fill"></i> 防內嵌保護</span>`
+          ? `<span class="badge bg-warning-subtle text-warning border border-warning-subtle ms-2 flex-shrink-0" style="font-size: 0.72rem;" title="自訂來源沒有解析出影片網址，請於新分頁觀看"><i class="bi bi-exclamation-triangle-fill"></i> 無法站內播放</span>`
+          : `<span class="badge bg-warning-subtle text-warning border border-warning-subtle ms-2 flex-shrink-0" style="font-size: 0.72rem;" title="此來源設有防內嵌保護，請於新分頁觀看"><i class="bi bi-shield-lock-fill"></i> 防內嵌保護</span>`
         : isDirectVideo
-          ? `<span class="badge bg-success-subtle text-success border border-success-subtle ms-2" style="font-size: 0.72rem;" title="原生播放器：支援畫面直接點擊暫停/播放與進度條雙向同步"><i class="bi bi-play-circle-fill"></i> 原生同步</span>`
-          : `<span class="badge bg-secondary-subtle text-secondary border ms-2" style="font-size: 0.72rem;" title="內嵌播放器：受跨域安全限制，請用【空白鍵 Space】或下方控制條進行同步"><i class="bi bi-window"></i> 內嵌模式</span>`);
+          ? `<span class="badge bg-success-subtle text-success border border-success-subtle ms-2 flex-shrink-0" style="font-size: 0.72rem;" title="原生播放器：支援畫面直接點擊暫停/播放與進度條雙向同步"><i class="bi bi-play-circle-fill"></i> 原生同步</span>`
+          : `<span class="badge bg-secondary-subtle text-secondary border ms-2 flex-shrink-0" style="font-size: 0.72rem;" title="內嵌播放器：受跨域安全限制，請用【空白鍵 Space】或下方控制條進行同步"><i class="bi bi-window"></i> 內嵌模式</span>`);
   }
 
   const video = document.getElementById("kazumiVideoPlayer");
@@ -5373,6 +5416,7 @@ function openTheaterWithUrl(
       if (openBtn) openBtn.href = playerUrl;
       if (titleEl)
         titleEl.textContent = isCustomSource ? "無法在站內播放這個自訂來源" : "此播放來源設有防內嵌保護";
+      renderKazumiSwitchButtons(currentEp && currentEp.customSourceId);
       if (msgEl)
         msgEl.textContent = isCustomSource
           ? `自訂規則來源（${customHost || "未知網站"}）的播放頁沒有解析出可直接播放的影片網址，可能是網站用 JavaScript 產生播放器，或影片本身已失效。可以在新分頁開啟原網站試試，或切換其他來源。`
@@ -6190,11 +6234,32 @@ window.closeAnimePlayer = function () {
   }
 };
 
-// 防內嵌優雅降級：快速切換至其他免跳轉來源
-// 當某來源禁止內嵌時，使用者可一鍵換來源：targetSource 為 "bilibili" 就用新分頁搜尋該片名，
-// 其他則關閉播放器、等彈窗關完後重新開啟來源檢索清單。
-window.quickSwitchKazumiSource = function (targetSource) {
+// 防內嵌提示卡上的「切換為 ○○」按鈕：列出目前播放來源以外的其他來源（最多 3 個）＋ Bilibili 搜尋
+function renderKazumiSwitchButtons(currentSourceId) {
+  const box = document.querySelector("#kazumiBlockedFallback .d-flex.flex-wrap");
+  if (!box) return;
+  box.querySelectorAll("[data-switch-source]").forEach((b) => b.remove());
+  const biliBtn = box.querySelector('[onclick*="bilibili"]');
+  box.querySelectorAll('[onclick*="quickSwitchKazumiSource"]').forEach((b) => { if (b !== biliBtn) b.remove(); });
+  getKazumiSources()
+    .filter((s) => s.id !== currentSourceId)
+    .slice(0, 3)
+    .forEach((s) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.switchSource = s.id;
+      b.className = "btn btn-outline-info fw-semibold px-3 py-2 rounded-pill shadow-sm";
+      b.innerHTML = `<i class="bi bi-arrow-repeat me-1"></i> 切換為 ${escapeHtml(s.name)}`;
+      b.onclick = () => window.quickSwitchKazumiSource(s.id);
+      box.insertBefore(b, biliBtn || null);
+    });
+}
+
+// 一鍵切換來源：直接在目標來源搜尋同一部作品、找到同一集就開播（不再關掉播放器重新搜尋一輪）。
+// targetSource 可以是來源 id，也可以是名稱／網域片段（例如 "agedm"）；"bilibili" 則開新分頁搜尋 B 站。
+window.quickSwitchKazumiSource = async function (targetSource) {
   const title =
+    window.currentKazumiAnimeTitle ||
     kazumiState.title ||
     (document.getElementById("animePlayerTitle")
       ? document
@@ -6221,26 +6286,72 @@ window.quickSwitchKazumiSource = function (targetSource) {
     return;
   }
 
-  // 關閉播放器並重新打開來源選單 (切換至 AGE動漫 等免跳轉源)
-  window.closeAnimePlayer();
-  const theaterModalEl = document.getElementById("animePlayerModal");
+  const want = String(targetSource || "").toLowerCase();
+  const source =
+    getKazumiSources().find((s) => s.id === targetSource) ||
+    getKazumiSources().find((s) => `${s.name} ${s.desc}`.toLowerCase().includes(want));
 
-  const theaterModal = theaterModalEl
-    ? bootstrap.Modal.getInstance(theaterModalEl)
-    : null;
+  if (!source) {
+    showToast("找不到這個來源，請到「自訂規則」確認已匯入", "bi-exclamation-triangle text-warning");
+    return;
+  }
 
-  if (theaterModal) {
-    const onHidden = () => {
-      theaterModalEl.removeEventListener("hidden.bs.modal", onHidden);
+  const curEp = window.currentKazumiEpData || null;
+  const wantNum = episodeNumberOf(curEp || { title: window.currentKazumiEpTitle || "" });
+  showToast(`正在切換到 ${source.name}${wantNum ? `（第 ${wantNum} 集）` : ""}…`, "bi-arrow-repeat text-info");
 
-      openKazumiSourceModal(title, kazumiState.cover || "");
-    };
+  try {
+    // 1) 目標來源的搜尋結果：同一部作品已搜過就沿用，否則現在搜
+    if (kazumiState.title !== title || !kazumiState.sources.has(source.id)) {
+      if (kazumiState.title !== title) {
+        kazumiState.title = title;
+        kazumiState.sources = new Map();
+      }
+      kazumiState.sources.set(source.id, { status: "loading", results: [], expanded: false, episodes: {} });
+    }
+    let st = kazumiState.sources.get(source.id);
+    if (st.status !== "done") {
+      await fetchRuleSearch(source.id, title);
+      st = kazumiState.sources.get(source.id);
+    }
+    if (!st || st.status !== "done" || !st.results.length) throw new Error(`${source.name} 找不到「${title}」`);
 
-    theaterModalEl.addEventListener("hidden.bs.modal", onHidden);
+    // 2) 第一筆結果的集數（有快取就用快取）
+    const item = st.results[0];
+    let eps = st.episodes && st.episodes[0];
+    if (!eps) {
+      let data;
+      if (window.CustomRules && window.CustomRules.isCustomSource(source.id)) {
+        data = await window.CustomRules.animeEpisodes(source.id, item.detailUrl);
+      } else {
+        const res = await fetch(`/api/kazumi/rule-episodes?detailUrl=${encodeURIComponent(item.detailUrl)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        data = await res.json();
+      }
+      eps = Array.isArray(data.episodes) ? data.episodes : [];
+      if (!st.episodes) st.episodes = {};
+      st.episodes[0] = eps;
+    }
+    const groups = groupEpisodesByLine(eps);
+    if (!groups.length) throw new Error(`${source.name} 沒有可用的集數`);
 
-    theaterModal.hide();
-  } else {
-    openKazumiSourceModal(title, kazumiState.cover || "");
+    // 3) 找同一集：依線路順序找集數相同的那一集；找不到就從第一集開始
+    let pick = null;
+    if (wantNum !== null) {
+      for (const g of groups) {
+        const hit = g.episodes.find((e) => episodeNumberOf(e) === wantNum);
+        if (hit) { pick = { ep: hit, list: g.episodes }; break; }
+      }
+    }
+    if (!pick) {
+      pick = { ep: groups[0].episodes[0], list: groups[0].episodes };
+      if (wantNum !== null) showToast(`${source.name} 沒有第 ${wantNum} 集，改從第一集播放`, "bi-info-circle text-warning");
+    }
+
+    await playRuleEpisode(source.id, { title, cover: kazumiState.cover || "" }, pick.ep, pick.list);
+  } catch (err) {
+    console.error("切換來源失敗：", err);
+    showToast(`切換失敗：${err.message}`, "bi-exclamation-octagon text-danger");
   }
 };
 
@@ -15869,6 +15980,11 @@ async function loadDockerOwner() {
       const state = data.ollama.enabled ? "已開啟" : "已關閉";
       aiSub.textContent = data.ollama.enabled && !data.ollama.hostRunning ? `${state} · 這台電腦的 Ollama 沒在執行` : `${state}（只給站長）`;
     }
+    const portSub = document.getElementById("dockerOllamaPortSub");
+    if (portSub && data.ollama) {
+      const port = dockerOllamaPort(data.ollama.url);
+      portSub.textContent = `目前：${port}${data.ollama.hostRunning ? "（偵測到 Ollama）" : "（這個埠沒偵測到 Ollama）"}`;
+    }
     return data.owner || "";
   } catch (_) {
     return null;
@@ -15902,6 +16018,52 @@ window.toggleDockerOllama = async function () {
     text += data.applied ? "，8095 已重建套用" : `（${data.output}）`;
     if (next && !dockerEnvInfo.owner) text += "。提醒：還沒設定站長帳號，沒有人能用";
     else if (next && !hostRunning) text += "。這台電腦的 Ollama 目前沒在執行";
+    showToast(text, "bi-check-circle-fill text-success");
+    loadDockerOwner();
+    window.checkDockerStatus();
+  } catch (e) {
+    showToast(`設定失敗：${e.message}`, "bi-exclamation-triangle-fill text-warning");
+  }
+};
+
+// 從 DOCKER_OLLAMA_BASE_URL 取出埠號（沒設就是預設 11434）
+function dockerOllamaPort(url) {
+  try { return Number(new URL(url || "http://host.docker.internal:11434").port) || 11434; } catch (_) { return 11434; }
+}
+
+// Docker 選單「Ollama 埠號」：Ollama 不是跑在 11434 時在這裡改，後端改 .env 並重建 8095
+window.setDockerOllamaPort = async function () {
+  if ((await loadDockerOwner()) === null || !dockerEnvInfo || !dockerEnvInfo.ollama) {
+    showToast("只有在本機直接開 http://localhost:8090（或站長登入）時才能設定", "bi-shield-lock text-warning");
+    return;
+  }
+  const current = dockerOllamaPort(dockerEnvInfo.ollama.url);
+  const input = prompt(
+    `Ollama 的埠號（預設 11434）\n你的 Ollama 改跑在別的埠（例如 OLLAMA_HOST=0.0.0.0:11500）就填那個數字。\n容器會自動重建套用（約數秒）。\n\n目前：${current}`,
+    String(current),
+  );
+  if (input === null) return;
+  const port = Number(input.trim());
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    showToast("埠號要是 1～65535 的整數", "bi-exclamation-triangle-fill text-warning");
+    return;
+  }
+  if (port === current) return;
+  showToast("正在儲存並重建容器…", "bi-hourglass-split text-info");
+  try {
+    const res = await fetch("/api/docker/ollama", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ port }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      showToast(`設定失敗：${data.message || data.error || `HTTP ${res.status}`}`, "bi-exclamation-triangle-fill text-warning");
+      return;
+    }
+    let text = `Ollama 埠號已改成 ${port}`;
+    text += data.applied ? "，8095 已重建套用" : `（${data.output}）`;
+    if (data.ollama && !data.ollama.hostRunning) text += `。這台電腦的 ${port} 埠目前沒偵測到 Ollama`;
     showToast(text, "bi-check-circle-fill text-success");
     loadDockerOwner();
     window.checkDockerStatus();
